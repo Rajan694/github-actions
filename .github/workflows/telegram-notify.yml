@@ -1,0 +1,108 @@
+name: Telegram Notification
+
+# Reusable workflow. Call it from a final job in any workflow:
+#   uses: Rajan694/github-actions/.github/workflows/telegram-notify.yml@v1
+
+on:
+  workflow_call:
+    inputs:
+      status:
+        description: "success | failure | cancelled"
+        required: true
+        type: string
+      workflow_name:
+        required: true
+        type: string
+      repository:
+        required: true
+        type: string
+      branch:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      run_url:
+        required: true
+        type: string
+      actor:
+        required: true
+        type: string
+      is_deployment:
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      # Not "required: true" so fork PRs (which get no secrets) skip quietly
+      # instead of failing the caller's workflow.
+      TELEGRAM_BOT_TOKEN:
+        required: false
+      TELEGRAM_CHAT_ID:
+        required: false
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Send Telegram Message
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Send notification
+        # Job-level continue-on-error is NOT allowed on a job that calls a
+        # reusable workflow, so it lives here: a Telegram outage never turns
+        # the caller's run red.
+        continue-on-error: true
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          STATUS: ${{ inputs.status }}
+          WORKFLOW_NAME: ${{ inputs.workflow_name }}
+          REPOSITORY: ${{ inputs.repository }}
+          BRANCH: ${{ inputs.branch }}
+          COMMIT: ${{ inputs.commit }}
+          RUN_URL: ${{ inputs.run_url }}
+          ACTOR: ${{ inputs.actor }}
+          IS_DEPLOYMENT: ${{ inputs.is_deployment }}
+        run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo "::warning::Telegram secrets not available (fork PR or secrets not set). Skipping."
+            exit 0
+          fi
+
+          case "$STATUS" in
+            success)   EMOJI="✅"; STATUS_TEXT="SUCCESS" ;;
+            failure)   EMOJI="❌"; STATUS_TEXT="FAILED" ;;
+            cancelled) EMOJI="🚫"; STATUS_TEXT="CANCELLED" ;;
+            *)         EMOJI="ℹ️"; STATUS_TEXT="${STATUS^^}" ;;
+          esac
+
+          if [[ "$IS_DEPLOYMENT" == "true" && "$STATUS" == "success" ]]; then
+            TITLE="🚀 DEPLOYMENT SUCCESSFUL"
+          else
+            TITLE="${EMOJI} WORKFLOW ${STATUS_TEXT}"
+          fi
+
+          MESSAGE="${TITLE}
+
+          Repository: ${REPOSITORY}
+          Workflow: ${WORKFLOW_NAME}
+          Status: ${STATUS_TEXT}
+          Branch: ${BRANCH}
+          Commit: ${COMMIT:0:7}
+          Triggered by: ${ACTOR}
+
+          View run:
+          ${RUN_URL}"
+
+          curl --fail-with-body --silent --show-error --max-time 20 \
+            --request POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MESSAGE}" \
+            --data-urlencode "disable_web_page_preview=true" \
+            > /dev/null
+
+          echo "Telegram notification sent."
