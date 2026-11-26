@@ -21,6 +21,18 @@ gh auth status >/dev/null 2>&1 || { echo "Run: gh auth login"; exit 1; }
 read -rsp "Telegram Bot Token: " TELEGRAM_BOT_TOKEN; echo
 read -rp  "Telegram Chat ID:   " TELEGRAM_CHAT_ID
 
+# Pasting into a hidden prompt can add bracketed-paste markers or whitespace.
+clean() { local v=${1//$'\e[200~'/}; v=${v//$'\e[201~'/}; printf '%s' "$v" | tr -d '[:space:]'; }
+TELEGRAM_BOT_TOKEN=$(clean "$TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID=$(clean "$TELEGRAM_CHAT_ID")
+[[ "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { echo "Token doesn't look like 123456789:AAH..."; exit 1; }
+[[ "$TELEGRAM_CHAT_ID" =~ ^-?[0-9]+$ ]] || { echo "Chat ID must be a number"; exit 1; }
+if ME=$(curl -s -m 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe"); then
+  [[ "$ME" == *'"ok":true'* ]] || { echo "Telegram rejected the token. Copy it again from @BotFather."; exit 1; }
+else
+  echo "Warning: can't reach api.telegram.org to check the token (network block?). Setting it anyway."
+fi
+
 set_repo() {
   local repo="$1"
   echo "-> $repo"
